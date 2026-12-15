@@ -145,7 +145,7 @@ insert_counters_in_tests <- function (pkg_dir) {
         full.names = TRUE
     )
 
-    trace_dir <- options ("typetracedir")$typetracedir
+    trace_dir <- encodeString (get_typetrace_dir (), quote = '"')
 
     for (f in test_files) {
 
@@ -163,7 +163,6 @@ insert_counters_in_tests <- function (pkg_dir) {
             str_const_i <- which (pd_i$token == "STR_CONST")
             str_const_i <-
                 str_const_i [which (str_const_i > testthat_start) [1]]
-            test_name <- gsub ("\\\"|\\\'", "", pd_i$text [str_const_i])
 
             # Locate the `{` via its parse-token position rather than
             # grep()-ing description text, which breaks on parens/braces/quotes.
@@ -174,24 +173,24 @@ insert_counters_in_tests <- function (pkg_dir) {
             }
             index <- pd_i$line1 [brace_i]
 
+            # Decode the string literal, including quotes and backslashes.
+            test_name <- parse (text = pd_i$text [str_const_i]) [[1L]]
+            # The expression number distinguishes repeats in the same file.
+            key <- test_counter_key (f, test_name)
+            counter <- paste0 ("tracetest_", key, "_", i, ".txt")
+            ftmp <- encodeString (file.path (pkg_dir, counter), quote = '"')
+
             pd_i <- deparse (p [[i]])
-            test_name <- test_name_for_file (test_name)
             pd_i <- c (
                 pd_i [seq (index)],
                 "",
                 paste0 (
-                    "traces <- list.files (\"",
+                    "traces <- list.files (",
                     trace_dir,
-                    "\", pattern = \"^typetrace_\", full.names = TRUE)"
+                    ", pattern = \"^typetrace_\", full.names = TRUE)"
                 ),
                 "ntraces <- length (traces)",
-                paste0 (
-                    "ftmp <- file.path (\"",
-                    pkg_dir,
-                    "\", \"tracetest_",
-                    test_name,
-                    ".txt\")"
-                ),
+                paste0 ("ftmp <- ", ftmp),
                 "writeLines (as.character (ntraces), ftmp)",
                 "",
                 pd_i [-seq (index)]
@@ -203,14 +202,10 @@ insert_counters_in_tests <- function (pkg_dir) {
     }
 }
 
-#' Convert a test description to the part of a counter file name
-#'
-#' Used both to write counter files in `insert_counters_in_tests()` and to
-#' match them back to test names in `trace_package()`. A "/" in a test name
-#' would otherwise be read as a directory separator.
+#' Match counter files to testthat results without putting labels in paths.
 #' @noRd
-test_name_for_file <- function (test_name) {
-    gsub ("[[:space:]/]+", "_", test_name)
+test_counter_key <- function (file, name) {
+    rlang::hash (enc2utf8 (c (basename (file), name)))
 }
 
 #' Reload package from default library location

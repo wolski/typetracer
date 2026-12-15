@@ -275,29 +275,35 @@ trace_package_tests <- function (package, pkg_dir = NULL,
         testthat::test_package (package, reporter = testthat::ListReporter)
     )
 
-    # `read_test_trace_numbers()` in @/load-traces.R
-    test_trace_numbers <- read_test_trace_numbers (pkg_dir)
+    counters <- read_test_trace_numbers (pkg_dir)
+    match_test_counters (counters, out)
+}
 
-    if (nrow (test_trace_numbers) > 0L) {
+match_test_counters <- function (counters, out) {
 
-        test_str <- lapply (out, function (i) c (i$file, i$test))
-        test_str <- data.frame (do.call (rbind, test_str))
-        names (test_str) <- c ("file", "test_name")
-        test_str$file <- file.path (
-            testthat::test_path (),
-            test_str$file
-        )
-        test_str$test <- test_name_for_file (test_str$test_name)
-        index <- match (test_trace_numbers$test, test_str$test)
-        test_trace_numbers$test_name <- test_str$test_name [index]
-        test_trace_numbers$test_file <- test_str$file [index]
-        test_trace_numbers$test <- NULL
-        test_trace_numbers <-
-            test_trace_numbers [, c ("test_file", "test_name", "trace_number")]
-        rownames (test_trace_numbers) <- NULL
+    if (nrow (counters) == 0L) {
+        return (counters)
     }
 
-    return (test_trace_numbers)
+    files <- vapply (out, function (i) i$file, character (1))
+    labels <- vapply (out, function (i) i$test, character (1))
+    keys <- vapply (out, function (i) {
+        test_counter_key (i$file, i$test)
+    }, character (1))
+    index <- match (sub ("_[0-9]+$", "", counters$test), keys)
+
+    # Tests without traced calls share a start with the next test. Break ties
+    # by the order testthat ran the files, then by expression within each file.
+    file_order <- match (files [index], files)
+    position <- as.integer (sub ("^.*_", "", counters$test))
+    ord <- order (counters$trace_number, file_order, position)
+    test_files <- file.path (testthat::test_path (), files)
+
+    data.frame (
+        test_file = test_files [index [ord]],
+        test_name = labels [index [ord]],
+        trace_number = counters$trace_number [ord]
+    )
 }
 
 get_pkg_examples <- function (package) {

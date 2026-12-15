@@ -2,9 +2,6 @@ test_that ("insert_counters_in_tests handles ordinary test descriptions", {
 
     # Reproduces https://github.com/mpadge/typetracer/issues/29.
 
-    # Windows temp paths routinely contain "\U" (as in "\Users\"), which breaks parsing once spliced unescaped into the generated "ftmp" line.
-    skip_on_os ("windows")
-
     pkg_dir <- file.path (tempdir (), "faketypetracerpkg")
     test_path <- file.path (pkg_dir, "tests", "testthat")
     dir.create (test_path, recursive = TRUE, showWarnings = FALSE)
@@ -40,40 +37,51 @@ test_that ("insert_counters_in_tests handles ordinary test descriptions", {
     expect_identical (length (grep ("expect_true", injected)), 4L)
 })
 
-test_that ("insert_counters_in_tests handles '/' in test descriptions", {
+test_that ("each test gets a separate counter and keeps its original label", {
 
-    skip_on_os ("windows") # same reason as above
-
-    pkg_dir <- file.path (tempdir (), "faketypetracerpkg2")
+    pkg_dir <- withr::local_tempdir ()
     test_path <- file.path (pkg_dir, "tests", "testthat")
-    dir.create (test_path, recursive = TRUE, showWarnings = FALSE)
-    withr::defer (unlink (pkg_dir, recursive = TRUE))
+    dir.create (test_path, recursive = TRUE)
+    withr::local_options (list (typetracedir = pkg_dir))
 
-    test_file <- file.path (test_path, "test-slash.R")
+    labels <- c (
+        "lm/limma agree", "lm limma agree", "lm_limma agree",
+        "lm\\limma agree", "it's \"quoted\"", "lm/limma agree"
+    )
+    # The fifth test makes no traced calls, so it shares a start with the sixth.
+    calls <- sprintf ('file.create ("../../typetrace_%d")', seq_along (labels))
+    calls [5] <- "TRUE"
+    tests <- sprintf (
+        'test_that (%s, { expect_true (%s) })',
+        encodeString (labels, quote = '"'), calls
+    )
+    writeLines (tests, file.path (test_path, "test-a.R"))
     writeLines (
-        c (
-            "test_that (\"lm/limma agree\", {",
-            "    expect_true (TRUE)",
-            "})"
-        ),
-        test_file
+        'test_that ("lm/limma agree", { expect_true (TRUE) })',
+        file.path (test_path, "test-b.R")
     )
 
-    withr::local_options (list (typetracedir = tempdir ()))
     typetracer:::insert_counters_in_tests (pkg_dir)
-
-    # The counter file must sit directly in 'pkg_dir', not in a
-    # non-existent "tracetest_lm" sub-directory:
-    injected <- readLines (test_file)
-    ftmp_line <- grep ("^ftmp <- ", injected, value = TRUE)
-    ftmp <- eval (parse (text = sub ("^ftmp <- ", "", ftmp_line)))
-    expect_identical (dirname (ftmp), pkg_dir)
-    expect_identical (basename (ftmp), "tracetest_lm_limma_agree.txt")
-
-    # 'trace_package()' matches counter files back to the test name
-    # reported by testthat:
+    out <- testthat::test_dir (test_path, reporter = "silent")
+    counters <- typetracer:::read_test_trace_numbers (pkg_dir)
+    expect_identical (counters$trace_number, c (0:4, 4:5))
+    result <- typetracer:::match_test_counters (counters, out)
+    expect_identical (result$test_name, c (labels, labels [1]))
     expect_identical (
-        typetracer:::test_name_for_file ("lm/limma agree"),
-        "lm_limma_agree"
+        basename (result$test_file),
+        c (rep ("test-a.R", 6), "test-b.R")
     )
+})
+
+test_that ("generated code quotes Windows paths", {
+    pkg_dir <- withr::local_tempdir ()
+    test_path <- file.path (pkg_dir, "tests", "testthat")
+    dir.create (test_path, recursive = TRUE)
+    test_file <- file.path (test_path, "test-win.R")
+    writeLines ('test_that ("test", { expect_true (TRUE) })', test_file)
+
+    trace_dir <- "C:\\Users\\test\\temp"
+    withr::local_options (list (typetracedir = trace_dir))
+    typetracer:::insert_counters_in_tests (pkg_dir)
+    expect_error (parse (test_file), NA)
 })
