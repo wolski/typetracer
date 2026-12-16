@@ -13,6 +13,26 @@ test_that ("errors", {
     )
 })
 
+test_source_paths <- function (paths) {
+    # Trace labels include the test name. Keep them relative to the package root.
+    paths <- chartr ("\\", "/", paths)
+    grep ("^tests/testthat/test", paths, value = TRUE)
+}
+
+test_that ("test sources stay package-relative with either path separator", {
+    traces <- data.frame (trace_number = 1:3, source_file_name = "example.Rd")
+    tests <- data.frame (
+        trace_number = 2:3,
+        test_file = c ("tests\\testthat\\test-a.R", "tests/testthat/test-b.R"),
+        test_name = c ("first", "second")
+    )
+    result <- typetracer:::join_test_trace_data (traces, tests)
+    expect_identical (
+        test_source_paths (result$source_file_name),
+        c ("tests/testthat/test-a.R/first", "tests/testthat/test-b.R/second")
+    )
+})
+
 skip_on_os ("windows") # sometimes fails to install 'rematch' package
 
 test_that ("trace installed package", {
@@ -104,10 +124,7 @@ test_that ("trace source package", {
     expect_false (all (grepl ("^rd_", x0$source_file_name)))
 
     source_rd <- grep ("\\.Rd$", x0$source_file_name, value = TRUE)
-    # The testthat::test_path in `trace_package_tests` returns blank in some
-    # test environments, giving source_file_names of "./test-name.R/..." rather
-    # than full paths:
-    source_test <- grep ("(^|\\.\\/)test", x0$source_file_name, value = TRUE)
+    source_test <- test_source_paths (x0$source_file_name)
     expect_true (length (source_rd) > 1L)
     expect_true (length (source_test) > 1L)
 
